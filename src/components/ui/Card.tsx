@@ -1,14 +1,14 @@
-import { ReactNode } from 'react';
+import { ReactNode, HTMLAttributes } from 'react';
 
-interface CardProps {
+interface CardProps extends HTMLAttributes<HTMLDivElement> {
   children: ReactNode;
   className?: string;
   glass?: boolean;
 }
 
-export default function Card({ children, className = '', glass = true }: CardProps) {
+export default function Card({ children, className = '', glass = true, ...props }: CardProps) {
   return (
-    <div className={`${glass ? 'glass' : 'bg-white rounded-3xl shadow-xl'} p-6 ${className}`}>
+    <div className={`${glass ? 'glass' : 'bg-white rounded-3xl shadow-xl'} p-6 ${className}`} {...props}>
       {children}
     </div>
   );

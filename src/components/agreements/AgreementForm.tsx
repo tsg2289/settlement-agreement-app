@@ -25,10 +25,29 @@ function EditableTextarea({ section, onUpdate, onSave, onCancel }: EditableTexta
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
+    // Focus the textarea when component mounts (entering edit mode)
+    const timer = setTimeout(() => {
+      if (textareaRef.current) {
+        // Reset height to auto to get the correct scrollHeight
+        textareaRef.current.style.height = 'auto';
+        // Set height based on scrollHeight
+        textareaRef.current.style.height = `${textareaRef.current.scrollHeight}px`;
+        // Focus and place cursor at the end
+        textareaRef.current.focus();
+        textareaRef.current.setSelectionRange(
+          textareaRef.current.value.length,
+          textareaRef.current.value.length
+        );
+      }
+    }, 10);
+
+    return () => clearTimeout(timer);
+  }, []); // Only run once on mount
+
+  // Separate effect for auto-resizing on content change
+  useEffect(() => {
     if (textareaRef.current) {
-      // Reset height to auto to get the correct scrollHeight
       textareaRef.current.style.height = 'auto';
-      // Set height based on scrollHeight
       textareaRef.current.style.height = `${textareaRef.current.scrollHeight}px`;
     }
   }, [section.content]);
@@ -42,14 +61,27 @@ function EditableTextarea({ section, onUpdate, onSave, onCancel }: EditableTexta
     }
   };
 
+  const handleMouseDown = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    // Ensure focus on click
+    if (textareaRef.current) {
+      textareaRef.current.focus();
+    }
+  };
+
   return (
-    <div>
+    <div 
+      onClick={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      className="relative"
+    >
       <textarea
         ref={textareaRef}
         value={section.content}
         onChange={handleChange}
-        onBlur={onSave}
         onKeyDown={(e) => {
+          e.stopPropagation();
           if (e.key === 'Escape') {
             onCancel();
           }
@@ -57,11 +89,41 @@ function EditableTextarea({ section, onUpdate, onSave, onCancel }: EditableTexta
             onSave();
           }
         }}
+        onClick={(e) => {
+          e.stopPropagation();
+          e.preventDefault();
+        }}
+        onMouseDown={handleMouseDown}
+        onFocus={(e) => e.stopPropagation()}
         className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-y overflow-auto"
         style={{ minHeight: '100px' }}
         autoFocus
       />
-      <p className="text-xs text-gray-500 mt-2">Press Escape to cancel or Cmd/Ctrl+Enter to save</p>
+      <div className="flex items-center justify-between mt-2">
+        <p className="text-xs text-gray-500">Press Escape to cancel or Cmd/Ctrl+Enter to save</p>
+        <div className="flex gap-2">
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+              onSave();
+            }}
+            className="px-3 py-1 text-xs bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors"
+          >
+            Save
+          </button>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+              onCancel();
+            }}
+            className="px-3 py-1 text-xs bg-gray-200 text-gray-700 rounded hover:bg-gray-300 transition-colors"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -69,10 +131,12 @@ function EditableTextarea({ section, onUpdate, onSave, onCancel }: EditableTexta
 export default function AgreementForm() {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
+  const titleInputRefs = useRef<{ [key: string]: HTMLInputElement | null }>({});
   const [isLoading, setIsLoading] = useState(false);
   const [templateSections, setTemplateSections] = useState<TemplateSection[]>([
     {
       id: '1',
+      title: 'Preamble',
       content: 'This Confidential Settlement Agreement and Release ("Agreement") is entered into by and between Plaintiff [NAME] ("Employee", or "Plaintiff") on the one part and Defendants [NAME] ("Defendants") on the other part.  Plaintiff and Defendants shall sometimes be referred to herein collectively as the "Parties".',
       isEditing: false,
     },
@@ -232,11 +296,13 @@ a)          	Defendant, by and through its insurer, shall issue one check in the
     },
     {
       id: '28',
+      title: 'Read Agreement',
       content: `PLEASE READ THIS AGREEMENT COMPLETELY AND CAREFULLY BEFORE YOU SIGN IT.  THIS AGREEMENT INCLUDES A RELEASE OF ALL KNOWN AND UNKNOWN CLAIMS THAT YOU HAVE, OR MAY CLAIM TO HAVE AGAINST EMPLOYER/DEFENDANTS AND THE OTHER RELEASEES HEREIN.`,
       isEditing: false,
     },
     {
       id: '29',
+      title: 'Signature Block',
       content: `IN WITNESS HEREOF, and intending to be legally bound hereby, the Parties have executed this Settlement Agreement and General Release on the respective dates set forth below.
 
  						Plaintiff's Name
@@ -288,6 +354,105 @@ Dated:  _____________________             	______________________________
     );
   };
 
+  // Helper function to get display title for a section (without number)
+  const getSectionTitle = (section: TemplateSection): string => {
+    // If manual title is set, use it (remove number if present)
+    if (section.title !== undefined && section.title !== '') {
+      const titleNumberMatch = section.title.match(/^\d+\.\s+(.+)$/);
+      return titleNumberMatch ? titleNumberMatch[1].trim() : section.title;
+    }
+    
+    // Otherwise extract from content
+    const lines = section.content.split('\n');
+    const firstLine = lines[0]?.trim() || '';
+    
+    const isRecitals = firstLine === 'R E C I T A L S' || 
+                      firstLine.match(/^R\s+E\s+C\s+I\s+T\s+A\s+L\s+S$/i);
+    const numberedSectionMatch = firstLine.match(/^(\d+)\.\s+(.+?)(?:\.|$)/);
+    
+    if (isRecitals) {
+      return firstLine;
+    } else if (numberedSectionMatch) {
+      // Return only the title text, without the number
+      const titleText = numberedSectionMatch[2].trim();
+      return titleText;
+    }
+    
+    return `Section ${section.id}`; // Fallback
+  };
+
+  // Function to scroll to a section
+  const scrollToSection = (sectionId: string) => {
+    const element = document.getElementById(`section-${sectionId}`);
+    if (element) {
+      element.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  // Function to renumber sections after reordering
+  const renumberSections = (sections: TemplateSection[]): TemplateSection[] => {
+    return sections.map((section, index) => {
+      const newNumber = index + 1;
+      
+      // Check if section has a numbered title or content
+      const lines = section.content.split('\n');
+      const firstLine = lines[0]?.trim() || '';
+      
+      // Skip RECITALS, Preamble, Warning, and Signature
+      const isRecitals = firstLine === 'R E C I T A L S' || 
+                        firstLine.match(/^R\s+E\s+C\s+I\s+T\s+A\s+L\s+S$/i);
+      const isIntroOrFinal = section.id === '1' || section.id === '2' || section.id === '28' || section.id === '29';
+      
+      if (isRecitals || isIntroOrFinal) {
+        return section;
+      }
+      
+      // Check for numbered section in content
+      const numberedSectionMatch = firstLine.match(/^(\d+)\.\s+(.+?)(?:\.|$)/);
+      
+      if (numberedSectionMatch) {
+        const oldNumber = numberedSectionMatch[1];
+        const titleText = numberedSectionMatch[2].trim();
+        
+        // Update content if number changed (keep title without number)
+        let updatedContent = section.content;
+        if (oldNumber !== String(newNumber)) {
+          // Replace the old number with new number in the first line
+          updatedContent = firstLine.replace(/^\d+\./, `${newNumber}.`) + '\n' + lines.slice(1).join('\n');
+        }
+        
+        // Update section - keep title clean (without number) but update content
+        let cleanTitle = section.title;
+        if (section.title !== undefined) {
+          const titleNumberMatch = section.title.match(/^\d+\.\s+(.+)$/);
+          if (titleNumberMatch) {
+            cleanTitle = titleNumberMatch[1].trim();
+          }
+        }
+        
+        return {
+          ...section,
+          title: cleanTitle,
+          content: updatedContent,
+        };
+      }
+      
+      // If section has a manual title with a number, remove the number
+      if (section.title !== undefined && section.title !== '') {
+        const titleMatch = section.title.match(/^(\d+)\.\s+(.+)$/);
+        if (titleMatch) {
+          const titleText = titleMatch[2].trim();
+          return {
+            ...section,
+            title: titleText, // Remove number from title
+          };
+        }
+      }
+      
+      return section;
+    });
+  };
+
   const handleDeleteSection = (id: string) => {
     if (confirm('Are you sure you want to delete this section?')) {
       setTemplateSections(templateSections.filter((section) => section.id !== id));
@@ -298,7 +463,7 @@ Dated:  _____________________             	______________________________
     setTemplateSections(
       templateSections.map((section) => {
         if (section.id === id) {
-          // If entering edit mode and title is not set, initialize it with extracted title
+          // If entering edit mode and title is not set, initialize it with extracted title (without number)
           if (!section.isEditing && section.title === undefined) {
             // Extract title from content for initialization
             const lines = section.content.split('\n');
@@ -310,9 +475,9 @@ Dated:  _____________________             	______________________________
             if (isRecitals) {
               extractedTitle = firstLine;
             } else if (numberedSectionMatch) {
-              const number = numberedSectionMatch[1];
+              // Extract only the title text, without the number
               const titleText = numberedSectionMatch[2].trim();
-              extractedTitle = `${number}. ${titleText}`;
+              extractedTitle = titleText;
             }
             
             return { ...section, isEditing: !section.isEditing, title: extractedTitle || '' };
@@ -323,6 +488,31 @@ Dated:  _____________________             	______________________________
       })
     );
   };
+
+  // Focus title input when entering edit mode (only when first entering, not on every keystroke)
+  const prevEditingState = useRef<{ [key: string]: boolean }>({});
+  
+  useEffect(() => {
+    templateSections.forEach((section) => {
+      const wasEditing = prevEditingState.current[section.id] || false;
+      const isNowEditing = section.isEditing;
+      
+      // Only focus if section just entered edit mode (wasn't editing before, but is now)
+      if (!wasEditing && isNowEditing && titleInputRefs.current[section.id]) {
+        // Use setTimeout to ensure focus happens after render
+        setTimeout(() => {
+          const input = titleInputRefs.current[section.id];
+          if (input && document.activeElement !== input) {
+            input.focus();
+            input.select(); // Select all text so user can immediately type or edit
+          }
+        }, 0);
+      }
+      
+      // Update the previous state
+      prevEditingState.current[section.id] = isNowEditing;
+    });
+  }, [templateSections]);
 
   const handleUpdateSection = (id: string, content: string) => {
     setTemplateSections(
@@ -372,7 +562,10 @@ Dated:  _____________________             	______________________________
     // Insert at new position
     newSections.splice(dropIndex, 0, draggedSection);
     
-    setTemplateSections(newSections);
+    // Renumber all sections
+    const renumberedSections = renumberSections(newSections);
+    
+    setTemplateSections(renumberedSections);
     setDraggedIndex(null);
     setDragOverIndex(null);
   };
@@ -412,263 +605,388 @@ Dated:  _____________________             	______________________________
     }
   };
 
-  return (
-    <div className="space-y-8">
-      {/* Create Agreement Form */}
-      <Card>
-      <h2 className="text-3xl font-bold mb-6 text-gradient">Create New Agreement</h2>
-        <form ref={formRef} onSubmit={handleSubmit} className="space-y-6">
-        <Input
-          label="Agreement Title"
-          placeholder="e.g., Settlement Agreement - John Doe v. ABC Corp"
-          value={formData.title}
-          onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-          required
-        />
-        </form>
-      </Card>
+  // Helper function to render a section card
+  const renderSectionCard = (section: TemplateSection, index: number) => {
+    // Extract title if it exists (like "R E C I T A L S" or numbered sections)
+    const lines = section.content.split('\n');
+    const firstLine = lines[0]?.trim() || '';
+    
+    // Check for RECITALS
+    const isRecitals = firstLine === 'R E C I T A L S' || 
+                      firstLine.match(/^R\s+E\s+C\s+I\s+T\s+A\s+L\s+S$/i);
+    
+    // Check for numbered section titles (e.g., "1. Consideration", "2. Responsibility for Tax Obligations")
+    const numberedSectionMatch = firstLine.match(/^(\d+)\.\s+(.+?)(?:\.|$)/);
+    
+    // Extract title from content (for display when not manually set)
+    let extractedTitle: string | null = null;
+    let contentWithoutTitle: string;
+    
+    if (isRecitals) {
+      extractedTitle = firstLine;
+      contentWithoutTitle = lines.slice(1).join('\n');
+    } else if (numberedSectionMatch) {
+      // Extract ONLY the title text, not the number
+      const titleText = numberedSectionMatch[2].trim();
+      extractedTitle = titleText; // No number prefix
+      // Remove just the title portion (number + title + period) from the first line
+      const fullMatch = numberedSectionMatch[0]; // e.g., "1. Consideration."
+      const firstLineWithoutTitle = firstLine.replace(fullMatch, '').trim();
+      // Reconstruct content with title removed from first line
+      if (firstLineWithoutTitle) {
+        contentWithoutTitle = [firstLineWithoutTitle, ...lines.slice(1)].join('\n');
+      } else {
+        // If first line only contained the title, remove it entirely
+        contentWithoutTitle = lines.slice(1).join('\n');
+      }
+    } else {
+      contentWithoutTitle = section.content;
+    }
 
-      {/* Template Sections */}
-      <div>
-        <h2 className="text-2xl font-bold mb-4 text-gradient">Template Sections</h2>
-        <div className="space-y-4">
-          {templateSections.map((section, index) => {
-            // Extract title if it exists (like "R E C I T A L S" or numbered sections)
-            const lines = section.content.split('\n');
-            const firstLine = lines[0]?.trim() || '';
-            
-            // Check for RECITALS
-            const isRecitals = firstLine === 'R E C I T A L S' || 
-                              firstLine.match(/^R\s+E\s+C\s+I\s+T\s+A\s+L\s+S$/i);
-            
-            // Check for numbered section titles (e.g., "1. Consideration", "2. Responsibility for Tax Obligations")
-            const numberedSectionMatch = firstLine.match(/^(\d+)\.\s+(.+?)(?:\.|$)/);
-            
-            // Extract title from content (for display when not manually set)
-            let extractedTitle: string | null = null;
-            let contentWithoutTitle: string;
-            
-            if (isRecitals) {
-              extractedTitle = firstLine;
-              contentWithoutTitle = lines.slice(1).join('\n');
-            } else if (numberedSectionMatch) {
-              // Extract number and title (e.g., "1. Consideration" from "1. Consideration. In consideration...")
-              const number = numberedSectionMatch[1];
-              const titleText = numberedSectionMatch[2].trim();
-              extractedTitle = `${number}. ${titleText}`;
-              // Remove just the title portion (number + title + period) from the first line
-              const fullMatch = numberedSectionMatch[0]; // e.g., "1. Consideration."
-              const firstLineWithoutTitle = firstLine.replace(fullMatch, '').trim();
-              // Reconstruct content with title removed from first line
-              if (firstLineWithoutTitle) {
-                contentWithoutTitle = [firstLineWithoutTitle, ...lines.slice(1)].join('\n');
-              } else {
-                // If first line only contained the title, remove it entirely
-                contentWithoutTitle = lines.slice(1).join('\n');
-              }
-            } else {
-              contentWithoutTitle = section.content;
-            }
+    // Use manual title if explicitly set, otherwise use extracted title (without number)
+    // If manual title has a number prefix, remove it
+    let displayTitle = section.title !== undefined ? section.title : extractedTitle;
+    if (displayTitle) {
+      // Remove number prefix from manual title if present (e.g., "1. Title" -> "Title")
+      const titleNumberMatch = displayTitle.match(/^\d+\.\s+(.+)$/);
+      if (titleNumberMatch) {
+        displayTitle = titleNumberMatch[1].trim();
+      }
+    }
+    
+    // Show title input when editing
+    const showTitleInput = section.isEditing;
+    // For input value: use manual title if set (even if empty string), otherwise use extracted title (without number)
+    let titleValue = section.title !== undefined ? section.title : (extractedTitle || '');
+    // Remove number prefix from titleValue if present
+    const titleValueNumberMatch = titleValue.match(/^\d+\.\s+(.+)$/);
+    if (titleValueNumberMatch) {
+      titleValue = titleValueNumberMatch[1].trim();
+    }
 
-            // Use manual title if explicitly set, otherwise use extracted title
-            const displayTitle = section.title !== undefined ? section.title : extractedTitle;
-            
-            // Show title input when editing
-            const showTitleInput = section.isEditing;
-            // For input value: use manual title if set (even if empty string), otherwise use extracted title
-            const titleValue = section.title !== undefined ? section.title : (extractedTitle || '');
+    // Calculate section number based on position in main sections (only for main sections)
+    const isMainSection = section.id !== '1' && section.id !== '2' && section.id !== '28' && section.id !== '29';
+    const mainSections = templateSections.filter(s => s.id !== '1' && s.id !== '2' && s.id !== '28' && s.id !== '29');
+    const sectionNumber = isMainSection ? mainSections.findIndex(s => s.id === section.id) + 1 : null;
 
-            return (
-              <Card
-                key={section.id}
-                className={`space-y-4 transition-all ${
-                  draggedIndex === index ? 'opacity-50' : ''
-                } ${
-                  dragOverIndex === index && draggedIndex !== index
-                    ? 'border-2 border-blue-500 bg-blue-50/50'
-                    : ''
-                }`}
-              >
-                {/* Title and Action Icons */}
-                <div className="flex items-center justify-between">
-                  {showTitleInput ? (
-                    <Input
-                      placeholder="Enter section title (e.g., 26. New Section)"
-                      value={titleValue}
-                      onChange={(e) => handleUpdateTitle(section.id, e.target.value)}
-                      className="flex-1 mr-4"
-                      autoFocus={!section.title && !displayTitle}
-                    />
-                  ) : displayTitle ? (
-                    <h3 className="font-bold text-lg text-gray-800">
-                      {displayTitle}
-                    </h3>
-                  ) : (
-                    <div></div>
-                  )}
-                  <div className="flex gap-2">
-                    {/* Edit Icon */}
-                    <button
-                      onClick={() => handleEditSection(section.id)}
-                      className="p-2 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-600 transition-colors shadow-sm"
-                      title="Edit section"
-                      type="button"
-                    >
-                      <svg
-                        xmlns="http://www.w3.org/2000/svg"
-                        className="h-5 w-5"
-                        viewBox="0 0 20 20"
-                        fill="currentColor"
-                      >
-                        <path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z" />
-                      </svg>
-                    </button>
-
-                    {/* AI Icon */}
-                    <button
-                      onClick={() => handleAIClick(section.id)}
-                      className="p-2 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-600 transition-colors shadow-sm"
-                      title="Enhance with AI"
-                      type="button"
-                    >
-                      <svg
-                        xmlns="http://www.w3.org/2000/svg"
-                        className="h-5 w-5"
-                        viewBox="0 0 20 20"
-                        fill="currentColor"
-                      >
-                        <path d="M9 2a1 1 0 000 2h2a1 1 0 100-2H9z" />
-                        <path
-                          fillRule="evenodd"
-                          d="M4 5a2 2 0 012-2 3 3 0 003 3h2a3 3 0 003-3 2 2 0 012 2v11a2 2 0 01-2 2H6a2 2 0 01-2-2V5zm3 4a1 1 0 000 2h.01a1 1 0 100-2H7zm3 0a1 1 0 000 2h3a1 1 0 100-2h-3zm-3 4a1 1 0 100 2h.01a1 1 0 100-2H7zm3 0a1 1 0 100 2h3a1 1 0 100-2h-3z"
-                          clipRule="evenodd"
-                        />
-                      </svg>
-                    </button>
-
-                    {/* Delete Icon */}
-                    <button
-                      onClick={() => handleDeleteSection(section.id)}
-                      className="p-2 rounded-lg bg-red-100 hover:bg-red-200 text-red-600 transition-colors shadow-sm"
-                      title="Delete section"
-                      type="button"
-                    >
-                      <svg
-                        xmlns="http://www.w3.org/2000/svg"
-                        className="h-5 w-5"
-                        viewBox="0 0 20 20"
-                        fill="currentColor"
-                      >
-                        <path
-                          fillRule="evenodd"
-                          d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z"
-                          clipRule="evenodd"
-                        />
-                      </svg>
-                    </button>
-
-                    {/* Drag Handle */}
-                    <div
-                      draggable={true}
-                      onDragStart={(e) => {
-                        handleDragStart(index);
-                        e.dataTransfer.effectAllowed = 'move';
-                      }}
-                      onDragEnd={handleDragEnd}
-                      className="p-2 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-600 transition-colors shadow-sm cursor-move"
-                      title="Drag to reorder"
-                    >
-                      <svg
-                        xmlns="http://www.w3.org/2000/svg"
-                        className="h-5 w-5"
-                        fill="currentColor"
-                        viewBox="0 0 20 20"
-                      >
-                        <path d="M7 2a2 2 0 1 1 .001 4.001A2 2 0 0 1 7 2zm0 6a2 2 0 1 1 .001 4.001A2 2 0 0 1 7 8zm0 6a2 2 0 1 1 .001 4.001A2 2 0 0 1 7 14zm6-8a2 2 0 1 1 .001-4.001A2 2 0 0 1 13 6zm0 2a2 2 0 1 1 .001 4.001A2 2 0 0 1 13 8zm0 6a2 2 0 1 1 .001 4.001A2 2 0 0 1 13 14z" />
-                      </svg>
-                    </div>
-                  </div>
+    return (
+      <div key={section.id}>
+        <Card
+          id={`section-${section.id}`}
+          className={`space-y-4 transition-all ${
+            draggedIndex === index ? 'opacity-50' : ''
+          } ${
+            dragOverIndex === index && draggedIndex !== index
+              ? 'border-2 border-blue-500 bg-blue-50/50'
+              : ''
+          }`}
+        >
+          {/* Title and Action Icons */}
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3 flex-1 min-w-0">
+              {/* Section Number Badge - only for main sections */}
+              {sectionNumber !== null && (
+                <div className="flex-shrink-0 w-10 h-10 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-sm">
+                  {sectionNumber}
                 </div>
-
-                {/* Drop Zone Indicator */}
-                {dragOverIndex === index && draggedIndex !== index && (
-                  <div className="h-1 bg-blue-500 rounded-full mb-2"></div>
-                )}
-
-                {/* Content */}
-                <div
-                  onDragEnter={() => handleDragEnter(index)}
-                  onDragLeave={handleDragLeave}
-                  onDragOver={handleDragOver}
-                  onDrop={() => handleDrop(index)}
-                >
-                  {section.isEditing ? (
-                  <EditableTextarea
-                    section={section}
-                    onUpdate={(content) => {
-                      const updated = templateSections.map((s) =>
-                        s.id === section.id ? { ...s, content } : s
-                      );
-                      setTemplateSections(updated);
+              )}
+              
+              {showTitleInput ? (
+                <div className="flex-1 min-w-0">
+                  <Input
+                    ref={(el) => {
+                      titleInputRefs.current[section.id] = el;
                     }}
-                    onSave={() => handleUpdateSection(section.id, section.content)}
-                    onCancel={() => handleEditSection(section.id)}
+                    placeholder="Enter section title (e.g., Consideration)"
+                    value={titleValue}
+                    onChange={(e) => handleUpdateTitle(section.id, e.target.value)}
+                    onBlur={() => handleEditSection(section.id)}
+                    className="w-full"
                   />
-                ) : (
-                  <div className="text-gray-700 whitespace-pre-wrap">
-                    {contentWithoutTitle}
-                  </div>
-                )}
                 </div>
-              </Card>
-            );
-          })}
-          
-          {/* Add New Section Card */}
-          <div onClick={handleAddSection} className="cursor-pointer">
-            <Card className="border-2 border-dashed border-gray-300 hover:border-blue-500 transition-colors">
-              <div className="flex flex-col items-center justify-center py-12 text-gray-400 hover:text-blue-500 transition-colors">
+              ) : displayTitle ? (
+                <h3 className="font-bold text-lg text-gray-800">
+                  {displayTitle}
+                </h3>
+              ) : (
+                <div></div>
+              )}
+            </div>
+            <div className="flex gap-2">
+              {/* Edit Icon */}
+              <button
+                onClick={() => handleEditSection(section.id)}
+                className="p-2 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-600 transition-colors shadow-sm"
+                title="Edit section"
+                type="button"
+              >
                 <svg
                   xmlns="http://www.w3.org/2000/svg"
-                  className="h-12 w-12 mb-2"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                  strokeWidth={2}
+                  className="h-5 w-5"
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
                 >
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+                  <path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z" />
                 </svg>
-                <p className="text-lg font-semibold">Add New Section</p>
+              </button>
+
+              {/* AI Icon */}
+              <button
+                onClick={() => handleAIClick(section.id)}
+                className="p-2 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-600 transition-colors shadow-sm"
+                title="Enhance with AI"
+                type="button"
+              >
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  className="h-5 w-5"
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                >
+                  <path d="M12 0L14.5 8.5L23 11L14.5 13.5L12 22L9.5 13.5L1 11L9.5 8.5L12 0Z" />
+                  <path d="M19 17L19.5 19.5L22 20L19.5 20.5L19 23L18.5 20.5L16 20L18.5 19.5L19 17Z" />
+                  <path d="M5 19L5.5 20.5L7 21L5.5 21.5L5 23L4.5 21.5L3 21L4.5 20.5L5 19Z" />
+                </svg>
+              </button>
+
+              {/* Delete Icon */}
+              <button
+                onClick={() => handleDeleteSection(section.id)}
+                className="p-2 rounded-lg bg-red-100 hover:bg-red-200 text-red-600 transition-colors shadow-sm"
+                title="Delete section"
+                type="button"
+              >
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  className="h-5 w-5"
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                >
+                  <path
+                    fillRule="evenodd"
+                    d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+              </button>
+
+              {/* Drag Handle */}
+              <div
+                draggable={true}
+                onDragStart={(e) => {
+                  handleDragStart(index);
+                  e.dataTransfer.effectAllowed = 'move';
+                }}
+                onDragEnd={handleDragEnd}
+                className="p-2 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-600 transition-colors shadow-sm cursor-move"
+                title="Drag to reorder"
+              >
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  className="h-5 w-5"
+                  fill="currentColor"
+                  viewBox="0 0 20 20"
+                >
+                  <path d="M7 2a2 2 0 1 1 .001 4.001A2 2 0 0 1 7 2zm0 6a2 2 0 1 1 .001 4.001A2 2 0 0 1 7 8zm0 6a2 2 0 1 1 .001 4.001A2 2 0 0 1 7 14zm6-8a2 2 0 1 1 .001-4.001A2 2 0 0 1 13 6zm0 2a2 2 0 1 1 .001 4.001A2 2 0 0 1 13 8zm0 6a2 2 0 1 1 .001 4.001A2 2 0 0 1 13 14z" />
+                </svg>
               </div>
-            </Card>
+            </div>
           </div>
+
+          {/* Drop Zone Indicator */}
+          {dragOverIndex === index && draggedIndex !== index && (
+            <div className="h-1 bg-blue-500 rounded-full mb-2"></div>
+          )}
+
+          {/* Content */}
+          <div
+            onDragEnter={section.isEditing ? undefined : () => handleDragEnter(index)}
+            onDragLeave={section.isEditing ? undefined : handleDragLeave}
+            onDragOver={section.isEditing ? (e) => { e.preventDefault(); e.stopPropagation(); } : handleDragOver}
+            onDrop={section.isEditing ? undefined : () => handleDrop(index)}
+            onClick={section.isEditing ? (e) => { e.stopPropagation(); e.preventDefault(); } : undefined}
+            onMouseDown={section.isEditing ? (e) => { e.stopPropagation(); e.preventDefault(); } : undefined}
+            style={section.isEditing ? { pointerEvents: 'auto' } : {}}
+          >
+            {section.isEditing ? (
+            <EditableTextarea
+              section={section}
+              onUpdate={(content) => {
+                const updated = templateSections.map((s) =>
+                  s.id === section.id ? { ...s, content } : s
+                );
+                setTemplateSections(updated);
+              }}
+              onSave={() => handleUpdateSection(section.id, section.content)}
+              onCancel={() => handleEditSection(section.id)}
+            />
+          ) : (
+            <div className="text-gray-700 whitespace-pre-wrap">
+              {contentWithoutTitle}
+            </div>
+          )}
+          </div>
+        </Card>
+      </div>
+    );
+  };
+
+  return (
+    <div className="flex gap-16 relative -mx-8 lg:-mx-16">
+      {/* Table of Contents Sidebar - Left Side */}
+      <div className="hidden lg:block w-64 flex-shrink-0 -ml-8">
+        <div className="sticky top-8">
+          <Card className="p-4">
+            <h3 className="text-lg font-bold mb-4 text-gradient">Table of Contents</h3>
+            <nav className="space-y-2 max-h-[calc(100vh-12rem)] overflow-y-auto">
+              {(() => {
+                // Reorder sections for TOC: Introductory, Main, Final
+                const introductorySections = templateSections.filter(s => s.id === '1' || s.id === '2');
+                const mainSections = templateSections.filter(s => s.id !== '1' && s.id !== '2' && s.id !== '28' && s.id !== '29');
+                const finalSections = templateSections.filter(s => s.id === '28' || s.id === '29');
+                const reorderedSections = [...introductorySections, ...mainSections, ...finalSections];
+                
+                return reorderedSections.map((section) => {
+                  const originalIndex = templateSections.findIndex(s => s.id === section.id);
+                  const title = getSectionTitle(section);
+                  // Calculate section number for main sections only
+                  const isMainSection = section.id !== '1' && section.id !== '2' && section.id !== '28' && section.id !== '29';
+                  const sectionNumber = isMainSection ? mainSections.findIndex(s => s.id === section.id) + 1 : null;
+                  
+                  return (
+                    <button
+                      key={section.id}
+                      onClick={() => scrollToSection(section.id)}
+                      className={`w-full text-left px-3 py-2 rounded-lg text-sm transition-colors ${
+                        draggedIndex === originalIndex
+                          ? 'bg-blue-100 text-blue-700 opacity-50'
+                          : dragOverIndex === originalIndex && draggedIndex !== originalIndex
+                          ? 'bg-blue-200 text-blue-800'
+                          : 'hover:bg-gray-100 text-gray-700'
+                      }`}
+                      title={title}
+                    >
+                      <div className="flex items-center gap-2">
+                        {sectionNumber !== null ? (
+                          <span className="text-blue-600 font-semibold text-xs">{sectionNumber}.</span>
+                        ) : (
+                          <span className="text-gray-400 text-xs"></span>
+                        )}
+                        <span className="truncate">{title}</span>
+                      </div>
+                    </button>
+                  );
+                });
+              })()}
+            </nav>
+          </Card>
         </div>
       </div>
 
-      {/* Action Buttons at Bottom */}
-      <div className="flex justify-center gap-4 pt-8 pb-4">
-        <Button 
-          onClick={(e) => {
-            e.preventDefault();
-            if (formRef.current) {
-              formRef.current.requestSubmit();
-            }
-          }}
-          variant="gradient" 
-          isLoading={isLoading}
-          size="lg"
-        >
-            Create Agreement
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => router.back()}
-          size="lg"
-          >
-            Cancel
-          </Button>
+      {/* Main Content - Right Side */}
+      <div className="flex-1 space-y-8 min-w-0 max-w-6xl">
+        {/* Create Agreement Form */}
+        <Card>
+        <h2 className="text-3xl font-bold mb-6 text-gradient">Create New Agreement</h2>
+          <form ref={formRef} onSubmit={handleSubmit} className="space-y-6">
+          <Input
+            label="Agreement Title"
+            placeholder="e.g., Settlement Agreement - John Doe v. ABC Corp"
+            value={formData.title}
+            onChange={(e) => setFormData({ ...formData, title: e.target.value })}
+            required
+          />
+          </form>
+        </Card>
+
+        {/* Template Sections */}
+        <div>
+          <h2 className="text-2xl font-bold mb-4 text-gradient">Template Sections</h2>
+          
+          {/* Introductory Sections (Preamble and Recitals) */}
+          <div className="space-y-4 mb-8">
+            <h3 className="text-lg font-semibold text-gray-700 mb-3">Introductory Sections</h3>
+            {templateSections
+              .filter((section) => section.id === '1' || section.id === '2')
+              .map((section) => {
+                const index = templateSections.findIndex(s => s.id === section.id);
+                return renderSectionCard(section, index);
+              })}
+          </div>
+
+          {/* Divider */}
+          <div className="border-t-2 border-gray-300 my-8"></div>
+
+          {/* Main Sections */}
+          <div className="space-y-4 mb-8">
+            <h3 className="text-lg font-semibold text-gray-700 mb-3">Main Sections</h3>
+            {templateSections
+              .filter((section) => section.id !== '1' && section.id !== '2' && section.id !== '28' && section.id !== '29')
+              .map((section) => {
+                const index = templateSections.findIndex(s => s.id === section.id);
+                return renderSectionCard(section, index);
+              })}
+            
+            {/* Add New Section Card */}
+            <div onClick={handleAddSection} className="cursor-pointer">
+              <Card className="border-2 border-dashed border-gray-300 hover:border-blue-500 transition-colors">
+                <div className="flex flex-col items-center justify-center py-12 text-gray-400 hover:text-blue-500 transition-colors">
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    className="h-12 w-12 mb-2"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                  >
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+                  </svg>
+                  <p className="text-lg font-semibold">Add New Section</p>
+                </div>
+              </Card>
+            </div>
+          </div>
+
+          {/* Divider */}
+          <div className="border-t-2 border-gray-300 my-8"></div>
+
+          {/* Final Sections (Warning and Signature) */}
+          <div className="space-y-4">
+            <h3 className="text-lg font-semibold text-gray-700 mb-3">Final Sections</h3>
+            {templateSections
+              .filter((section) => section.id === '28' || section.id === '29')
+              .map((section) => {
+                const index = templateSections.findIndex(s => s.id === section.id);
+                return renderSectionCard(section, index);
+              })}
+          </div>
         </div>
+
+        {/* Action Buttons at Bottom */}
+        <div className="flex justify-center gap-4 pt-8 pb-4">
+          <Button 
+            onClick={(e) => {
+              e.preventDefault();
+              if (formRef.current) {
+                formRef.current.requestSubmit();
+              }
+            }}
+            variant="gradient" 
+            isLoading={isLoading}
+            size="lg"
+          >
+              Create Agreement
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => router.back()}
+            size="lg"
+            >
+              Cancel
+            </Button>
+          </div>
+      </div>
     </div>
   );
 }
