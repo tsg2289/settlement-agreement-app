@@ -63,7 +63,7 @@ function EditableTextarea({ section, onUpdate, onSave, onCancel }: EditableTexta
 
   const handleMouseDown = (e: React.MouseEvent) => {
     e.stopPropagation();
-    e.preventDefault();
+    // Allow normal textarea click behavior to position cursor
     // Ensure focus on click
     if (textareaRef.current) {
       textareaRef.current.focus();
@@ -91,7 +91,7 @@ function EditableTextarea({ section, onUpdate, onSave, onCancel }: EditableTexta
         }}
         onClick={(e) => {
           e.stopPropagation();
-          e.preventDefault();
+          // Allow normal textarea click behavior to position cursor
         }}
         onMouseDown={handleMouseDown}
         onFocus={(e) => e.stopPropagation()}
@@ -371,7 +371,7 @@ Dated:  _____________________             	______________________________
     const numberedSectionMatch = firstLine.match(/^(\d+)\.\s+(.+?)(?:\.|$)/);
     
     if (isRecitals) {
-      return firstLine;
+      return 'Recitals';
     } else if (numberedSectionMatch) {
       // Return only the title text, without the number
       const titleText = numberedSectionMatch[2].trim();
@@ -473,7 +473,7 @@ Dated:  _____________________             	______________________________
             
             let extractedTitle = '';
             if (isRecitals) {
-              extractedTitle = firstLine;
+              extractedTitle = 'Recitals';
             } else if (numberedSectionMatch) {
               // Extract only the title text, without the number
               const titleText = numberedSectionMatch[2].trim();
@@ -623,7 +623,7 @@ Dated:  _____________________             	______________________________
     let contentWithoutTitle: string;
     
     if (isRecitals) {
-      extractedTitle = firstLine;
+      extractedTitle = 'Recitals';
       contentWithoutTitle = lines.slice(1).join('\n');
     } else if (numberedSectionMatch) {
       // Extract ONLY the title text, not the number
@@ -700,7 +700,6 @@ Dated:  _____________________             	______________________________
                     placeholder="Enter section title (e.g., Consideration)"
                     value={titleValue}
                     onChange={(e) => handleUpdateTitle(section.id, e.target.value)}
-                    onBlur={() => handleEditSection(section.id)}
                     className="w-full"
                   />
                 </div>
@@ -715,7 +714,11 @@ Dated:  _____________________             	______________________________
             <div className="flex gap-2">
               {/* Edit Icon */}
               <button
-                onClick={() => handleEditSection(section.id)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  handleEditSection(section.id);
+                }}
                 className="p-2 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-600 transition-colors shadow-sm"
                 title="Edit section"
                 type="button"
@@ -804,9 +807,6 @@ Dated:  _____________________             	______________________________
             onDragLeave={section.isEditing ? undefined : handleDragLeave}
             onDragOver={section.isEditing ? (e) => { e.preventDefault(); e.stopPropagation(); } : handleDragOver}
             onDrop={section.isEditing ? undefined : () => handleDrop(index)}
-            onClick={section.isEditing ? (e) => { e.stopPropagation(); e.preventDefault(); } : undefined}
-            onMouseDown={section.isEditing ? (e) => { e.stopPropagation(); e.preventDefault(); } : undefined}
-            style={section.isEditing ? { pointerEvents: 'auto' } : {}}
           >
             {section.isEditing ? (
             <EditableTextarea
